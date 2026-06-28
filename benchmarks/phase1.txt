@@ -1,0 +1,9 @@
+goos: linux
+goarch: amd64
+pkg: github.com/sz05/trading_engine/engine
+cpu: Intel(R) Core(TM) i7-14700HX
+BenchmarkSkiplistInsert-28     	    4897	    254742 ns/op	  160333 B/op	    4000 allocs/op
+BenchmarkMatch-28              	   41154	     27299 ns/op	    8636 B/op	     108 allocs/op
+BenchmarkActorThroughput-28    	 1000000	      1466 ns/op	     447 B/op	       5 allocs/op
+PASS
+ok  	github.com/sz05/trading_engine/engine	9.247s
