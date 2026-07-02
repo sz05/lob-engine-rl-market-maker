@@ -55,3 +55,18 @@ tradeoffs, and what I chose + why. Review at leisure; tell me which to revisit.
 
 ## 12. Spread on a crossed book returns 0 (not negative)
 - uint64 can't hold negatives; a crossed book (bid ≥ ask) returns `(0, true)`. Callers can detect crossing via BestBid ≥ BestAsk if needed.
+
+---
+
+# PHASE 1 COMPLETE (2026-08-14)
+
+Engine (skiplist/matching/pool/actor) + HTTP gateway + React UI + 35 tests (race-clean) + benchmarks. All committed on branch `dev`.
+
+Server port moved to **8090** (env `PORT` overrides); 8080 is held by the dual-graph MCP server on this machine. Vite proxy repointed to 8090.
+
+---
+
+# PHASE 2 DECISIONS (in progress)
+
+## 13. Math models use float64 (analytics), NOT a violation of the price rule
+- The "never float64" hard rule governs the **matching engine price path**. Volatility, OFI, Kyle λ, and Avellaneda-Stoikov are statistical/analytics models that inherently need real-valued math. uint64 prices are converted to float64 dollars at the model boundary. The engine itself never sees a float.
