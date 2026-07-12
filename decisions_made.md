@@ -70,3 +70,22 @@ Server port moved to **8090** (env `PORT` overrides); 8080 is held by the dual-g
 
 ## 13. Math models use float64 (analytics), NOT a violation of the price rule
 - The "never float64" hard rule governs the **matching engine price path**. Volatility, OFI, Kyle λ, and Avellaneda-Stoikov are statistical/analytics models that inherently need real-valued math. uint64 prices are converted to float64 dollars at the model boundary. The engine itself never sees a float.
+
+## 14. models package — key choices (from build agents)
+- **Volatility:** sample stddev (n-1) over a ring buffer; order-independent so raw-slot summation is correct. Non-positive prices skip the log-return step (defensive).
+- **OFI:** Cont-Kukanov-Stoikov level-1 rule summed over top-N; missing levels zero-filled (`Level{0,0}`) for uniform comparison; stores a defensive copy of each snapshot.
+- **Kyle λ:** `cov(x,y)/var(x)` (OLS slope, mean-centred intercept); returns 0 when `var(x)==0` or <2 points. Window clamped ≥2.
+- **Hawkes:** Ogata thinning with dominating rate `Intensity(t)+Alpha` (valid since exp kernel is non-increasing between events); `nil` rng falls back to global; `Intensity` uses strictly-`t_i<t` so post-event jump is testable.
+- **No benchmarks** added — models are analytics, not the hot path. Flagged in case perf auditing is wanted later.
+
+## 15. feed/itch.go — key choices
+- Clean `io.EOF` only at a message boundary; a partial prefix/short body returns `io.ErrUnexpectedEOF` so truncated captures are detectable (not masked as clean EOF).
+- Unknown message types return `Unknown{}` — the 2-byte length prefix delimits the body, so the stream never desyncs and no per-type size table is needed.
+- Prices kept as raw `uint32` (1/10000 units) on the structs; `PriceToCents(raw)=raw/100` converts at the boundary, truncation explicit/opt-in (preserves sub-cent for consumers that want it).
+
+## 16. backtest/engine.go — key choices
+- **Does NOT import engine** — the sim is pure float64 dollars (analytics boundary); importing engine only for `Side`/`Level` would be dead code. Engine untouched.
+- Splits **true market vol (`Config.Sigma`)** from the **maker's belief (`ASParams.Sigma`)** so the A-S maker can be deliberately mis-calibrated — useful as the RL baseline later.
+- Fill model: resting quote at signed distance `delta` fills with `exp(-FillKappa*delta)` (prob 1 if through mid); independent Bernoulli per side → 0/1/2 fills per step. `FillKappa` separate from `ASParams.Kappa`.
+- Mid path: **arithmetic** Brownian motion (matches A-S's derivation, keeps reservation-price math linear), clamped ≥0.
+- Sharpe: per-step simple equity returns normalised by `|prevEquity|` (guarded), annualised by `sqrt(steps)`; NaN/Inf guarded.
