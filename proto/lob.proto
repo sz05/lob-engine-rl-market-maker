@@ -1,0 +1,70 @@
+syntax = "proto3";
+
+package lob;
+
+// Generated Go lands in gateway/pb with package name `pb`.
+option go_package = "github.com/sz05/trading_engine/gateway/pb;pb";
+
+// LOBGateway is the Phase 3 IPC bridge between the Go matching engine and the
+// Python RL agent. It mirrors a subset of the REST gateway over gRPC so the
+// Gymnasium environment can place/cancel orders and stream market-microstructure
+// state with low latency.
+service LOBGateway {
+  // PlaceOrder submits an order to the matching engine and returns the outcome.
+  rpc PlaceOrder (OrderRequest) returns (OrderResponse);
+
+  // CancelOrder removes a resting order by ID.
+  rpc CancelOrder (CancelRequest) returns (CancelResponse);
+
+  // StreamMarket pushes periodic MarketData snapshots to the RL agent.
+  rpc StreamMarket (Empty) returns (stream MarketData);
+}
+
+// OrderRequest mirrors the REST POST /api/orders body. NOTE: price is in
+// fixed-point cents (uint64), NOT decimal dollars, so the wire matches the
+// engine's internal representation exactly (no float rounding on the hot path).
+message OrderRequest {
+  string symbol = 1;   // e.g. "AAPL"
+  string side = 2;     // "buy" | "sell"
+  string type = 3;     // "limit" | "market" | "ioc" | "fok" | "gtc" | "postonly" | "iceberg"
+  uint64 price = 4;    // fixed-point cents ($150.25 -> 15025)
+  uint64 quantity = 5;
+}
+
+// Fill is a single execution against a resting order.
+message Fill {
+  uint64 price = 1;    // fixed-point cents
+  uint64 quantity = 2;
+}
+
+// OrderResponse mirrors the REST order response.
+message OrderResponse {
+  uint64 order_id = 1;
+  string status = 2;      // "resting" | "filled" | "partial" | "cancelled" | "rejected" | "not_found"
+  uint64 filled = 3;
+  repeated Fill fills = 4;
+}
+
+message CancelRequest {
+  string symbol = 1;
+  uint64 order_id = 2;
+}
+
+message CancelResponse {
+  bool cancelled = 1;
+}
+
+// MarketData is the RL agent's observation vector, pushed on StreamMarket.
+// Fields map to the Gymnasium state space:
+//   [OFI, Kyle_Lambda, Spread, Mid_Price, Inventory, Time_Remaining].
+message MarketData {
+  double ofi = 1;             // order flow imbalance (top N levels)
+  double kyle_lambda = 2;     // Kyle's lambda (adverse selection)
+  uint64 spread = 3;          // best_ask - best_bid, fixed-point cents
+  uint64 mid_price = 4;       // (best_bid + best_ask) / 2, fixed-point cents
+  int64 inventory = 5;        // agent net position (can be negative)
+  double time_remaining = 6;  // T - t, normalized [0,1]
+  int64 timestamp_ns = 7;     // snapshot wall-clock time, ns
+}
+
+message Empty {}

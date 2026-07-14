@@ -1,0 +1,13 @@
+version: v2
+plugins:
+  # protoc-gen-go and protoc-gen-go-grpc must be on PATH (installed via
+  # `go install`). buf bundles its own protobuf compiler, so the C++ `protoc`
+  # binary is NOT required.
+  - local: protoc-gen-go
+    out: ../gateway/pb
+    opt:
+      - paths=source_relative
+  - local: protoc-gen-go-grpc
+    out: ../gateway/pb
+    opt:
+      - paths=source_relative
