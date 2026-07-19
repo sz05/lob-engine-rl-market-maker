@@ -89,3 +89,37 @@ Server port moved to **8090** (env `PORT` overrides); 8080 is held by the dual-g
 - Fill model: resting quote at signed distance `delta` fills with `exp(-FillKappa*delta)` (prob 1 if through mid); independent Bernoulli per side → 0/1/2 fills per step. `FillKappa` separate from `ASParams.Kappa`.
 - Mid path: **arithmetic** Brownian motion (matches A-S's derivation, keeps reservation-price math linear), clamped ≥0.
 - Sharpe: per-step simple equity returns normalised by `|prevEquity|` (guarded), annualised by `sqrt(steps)`; NaN/Inf guarded.
+
+---
+
+# PHASE 3 DECISIONS (RL bridge)
+
+## 17. gRPC codegen via `buf`, not C++ protoc
+- protoc (C++) needs apt/root and wasn't installable. Used `buf` (installed via `go install`, bundles its own compiler) → real `.go` stubs generated in `gateway/pb/`, so the intended gRPC server was written directly (no `.tmpl` fallback). Regeneration commands (both buf and classic protoc) are in `proto/README.md`.
+
+## 18. gRPC carries fixed-point cents end-to-end (REST carries dollars)
+- The gRPC path (RL agent ↔ engine) keeps `uint64` cents on the wire — no float rounding between agent and hot path. REST stays dollars for UI ergonomics. Two transports, two precision policies, each fit for purpose.
+
+## 19. GRPCServer wraps the existing REST `*gateway.Server`
+- `NewGRPCServer(srv)` shares the exact `map[string]*engine.BookActor`. Added as a NEW file in package gateway (reusing `parseSide`/`parseOrderType`) rather than editing existing files. PlaceOrder→Submit, CancelOrder→Cancel, StreamMarket→100ms ticker over `Snapshot`.
+
+## 20. RL env transport: REST, not gRPC
+- The Python `LOBEnv` talks to the engine over the **working REST gateway** (Python gRPC stubs would need grpcio-tools, not installed). REST is the documented fallback (decision #1). Swappable to gRPC later.
+
+## 21. RL env must synthesize liquidity + noise flow
+- A fresh BookActor is empty and has no exogenous order flow, so a passive maker could never fill. On reset (and when a side empties) the env posts a small ambient GTC ladder around a $100 anchor (never counted as agent inventory), and each step injects one small random marketable order that can hit the agent's resting quotes (`noise_flow=True`). Without this the RL signal is degenerate.
+
+## 22. Resting-fill attribution via unique price levels
+- REST reports fills only at placement (no per-order status endpoint). To measure *resting* fills exactly, each agent quote sits on its own unique price; `filled_resting = rested − remaining_after_noise`. Leftovers are cancelled each step and counted as execution penalty.
+
+## 23. Reward shape
+- `reward = Δpnl − gamma·inventory² − 0.01·exec_penalty`; PnL = realized cash + inventory marked at mid. The `gamma·inv²` term dominates when inventory drifts (e.g. −22 → ≈−48/step), which is intended: it forces the agent toward flat. Verified in the live rollout.
+
+---
+
+# PHASE 3 BLOCKERS (open items)
+
+1. **torch / stable-baselines3 not installed** — download exceeded the 180s cap on this network. `rl/train.py` and `rl/benchmark.py` compile and have missing-dep guards, but PPO was NOT trained/run. To finish: `pip install -r rl/requirements.txt` (allow several minutes for torch), then `python rl/train.py && python rl/benchmark.py`.
+2. **OFI / Kyle_Lambda zero-stubbed in gRPC `StreamMarket`** — wiring the real models needs the actor to expose per-level deltas / signed-flow history, which `Snapshot` doesn't. TODO in `gateway/grpc_server.go::buildMarketData`. (The Python env computes its own OFI/Kyle client-side, so RL training is unaffected.)
+3. **`protoc` (classic) still unavailable** — irrelevant now that buf handled codegen; documented in `proto/README.md` for anyone expecting the classic toolchain.
+4. **`go.mod` / `go.sum` are gitignored** (pre-existing `.gitignore` choice, alongside CLAUDE.md + the decision docs). This was harmless in Phases 1–2 (stdlib only) but now the repo has external deps (grpc, protobuf). A fresh clone will NOT build without a go.mod. **Recommend un-ignoring go.mod/go.sum.**
