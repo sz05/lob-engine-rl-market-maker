@@ -1,5 +1,16 @@
 READING_MAP.md
 CLAUDE.md
 architectural_decisions.md
-go.mod
-go.sum
+.dual-graph/
+
+# Python
+rl/.venv/
+rl/ppo_lob.zip
+**/__pycache__/
+*.pyc
+
+# scratch
+a.out
+a.cpp
+b.cpp
+c.cpp
