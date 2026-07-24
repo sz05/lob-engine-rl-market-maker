@@ -6,6 +6,7 @@ import (
 
 	"github.com/sz05/trading_engine/engine"
 	"github.com/sz05/trading_engine/gateway/pb"
+	"github.com/sz05/trading_engine/models"
 )
 
 // GRPCServer is the Phase 3 IPC bridge. It wraps the SAME map[string]*engine.BookActor
@@ -84,17 +85,18 @@ func (g *GRPCServer) CancelOrder(_ context.Context, req *pb.CancelRequest) (*pb.
 // StreamMarket pushes MarketData snapshots on a fixed cadence until the client
 // disconnects or the server context is cancelled.
 //
-// This streams the first symbol's book as the canonical observation source for
-// the single-instrument RL environment. OFI and Kyle's lambda are currently
-// zero-stubbed: wiring the models package (which needs a rolling event history
-// the actor does not yet expose) is deferred. Spread / mid_price / timestamp are
-// live. Inventory and time_remaining are owned by the RL env, not the engine, so
-// they are left at zero here and filled in by the agent side.
+// It streams the first symbol's book as the canonical observation source for the
+// single-instrument RL environment. OFI and Kyle's lambda are computed live from
+// rolling calculators (models package) fed by successive snapshots and the trade
+// tape — the calculators live here in the gateway rather than the engine because
+// models imports engine (importing it back into engine would cycle). Spread /
+// mid_price / timestamp are live. Inventory and time_remaining are owned by the
+// RL env, not the engine, so they are left at zero here.
 func (g *GRPCServer) StreamMarket(_ *pb.Empty, stream pb.LOBGateway_StreamMarketServer) error {
 	if len(g.srv.symbols) == 0 {
 		return nil
 	}
-	actor := g.srv.books[g.srv.symbols[0]]
+	ms := newMarketStream(g.srv.books[g.srv.symbols[0]])
 
 	ticker := time.NewTicker(g.streamPeriod)
 	defer ticker.Stop()
@@ -105,32 +107,76 @@ func (g *GRPCServer) StreamMarket(_ *pb.Empty, stream pb.LOBGateway_StreamMarket
 		case <-ctx.Done():
 			return ctx.Err()
 		case <-ticker.C:
-			md := buildMarketData(actor)
-			if err := stream.Send(md); err != nil {
+			if err := stream.Send(ms.build()); err != nil {
 				return err
 			}
 		}
 	}
 }
 
-// buildMarketData assembles an observation from a book snapshot. Prices stay in
-// fixed-point cents. OFI / Kyle lambda are zero-stubbed (see StreamMarket doc).
-func buildMarketData(actor *engine.BookActor) *pb.MarketData {
-	snap := actor.Snapshot(10)
+// marketStream holds the rolling analytics state for one StreamMarket client so
+// OFI/Kyle are computed over that stream's observation history.
+type marketStream struct {
+	actor   *engine.BookActor
+	ofi     *models.OFICalculator
+	kyle    *models.KyleEstimator
+	prevMid uint64
+	lastTs  int64 // timestamp cursor into the trade tape
+}
+
+func newMarketStream(actor *engine.BookActor) *marketStream {
+	return &marketStream{
+		actor: actor,
+		ofi:   models.NewOFICalculator(5),
+		kyle:  models.NewKyleEstimator(50),
+	}
+}
+
+// build assembles a live observation. Prices stay in fixed-point cents.
+func (ms *marketStream) build() *pb.MarketData {
+	snap := ms.actor.Snapshot(10)
 
 	var mid, spread uint64
 	if len(snap.Bids) > 0 && len(snap.Asks) > 0 {
-		bestBid := snap.Bids[0].Price
-		bestAsk := snap.Asks[0].Price
-		mid = (bestBid + bestAsk) / 2
+		mid = (snap.Bids[0].Price + snap.Asks[0].Price) / 2
 	}
 	if snap.HasSpread {
 		spread = snap.Spread
 	}
 
+	// OFI over the top-N book deltas since the last tick.
+	ofi := ms.ofi.Update(snap.Bids, snap.Asks)
+
+	// Net signed aggressor volume on the tape since the last tick (buy +, sell -).
+	var signedFlow float64
+	newMax := ms.lastTs
+	for _, t := range ms.actor.RecentTrades(200) {
+		if t.Timestamp <= ms.lastTs {
+			continue
+		}
+		if t.TakerSide == engine.Buy {
+			signedFlow += float64(t.Quantity)
+		} else {
+			signedFlow -= float64(t.Quantity)
+		}
+		if t.Timestamp > newMax {
+			newMax = t.Timestamp
+		}
+	}
+	ms.lastTs = newMax
+
+	// Kyle lambda: regress mid moves (dollars) on signed order flow.
+	if mid > 0 {
+		if ms.prevMid != 0 {
+			dMid := (float64(mid) - float64(ms.prevMid)) / 100.0
+			ms.kyle.Update(dMid, signedFlow)
+		}
+		ms.prevMid = mid
+	}
+
 	return &pb.MarketData{
-		Ofi:           0, // TODO: wire models.OFI once actor exposes level deltas
-		KyleLambda:    0, // TODO: wire models.Kyle rolling regression
+		Ofi:           ofi,
+		KyleLambda:    ms.kyle.Lambda(),
 		Spread:        spread,
 		MidPrice:      mid,
 		Inventory:     0, // owned by the RL env, not the engine
