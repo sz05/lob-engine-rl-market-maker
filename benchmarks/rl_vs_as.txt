@@ -1,0 +1,13 @@
+RL benchmark — PPO vs Avellaneda-Stoikov (Phase 3.4)
+Env: LOBEnv over REST gateway (:8090), live Go matching engine.
+PPO: stable-baselines3 2.9.0, torch 2.13.0+cpu, 3000 timesteps (~15s, 195 fps).
+5 episodes x 100 steps each, symbol AAPL.
+
+== Avellaneda-Stoikov == mean_pnl=23.5360  mean_sharpe=-11.7795  mean|inv|=14.61
+== PPO (3k steps)      == mean_pnl= 0.7060  mean_sharpe= -8.9063  mean|inv|= 4.58
+
+Read: A-S captures more spread (higher PnL) but runs 3x the inventory. PPO,
+trained under reward = dPnL - gamma*inv^2 - exec_penalty, already learned
+inventory discipline (mean|inv| 4.58 vs 14.61) at the cost of PnL. Longer
+training (50k+ timesteps, default) is expected to close the PnL gap while
+keeping inventory low. Numbers are illustrative of the pipeline, not a tuned result.
