@@ -123,3 +123,33 @@ Server port moved to **8090** (env `PORT` overrides); 8080 is held by the dual-g
 2. **OFI / Kyle_Lambda zero-stubbed in gRPC `StreamMarket`** — wiring the real models needs the actor to expose per-level deltas / signed-flow history, which `Snapshot` doesn't. TODO in `gateway/grpc_server.go::buildMarketData`. (The Python env computes its own OFI/Kyle client-side, so RL training is unaffected.)
 3. **`protoc` (classic) still unavailable** — irrelevant now that buf handled codegen; documented in `proto/README.md` for anyone expecting the classic toolchain.
 4. **`go.mod` / `go.sum` are gitignored** (pre-existing `.gitignore` choice, alongside CLAUDE.md + the decision docs). This was harmless in Phases 1–2 (stdlib only) but now the repo has external deps (grpc, protobuf). A fresh clone will NOT build without a go.mod. **Recommend un-ignoring go.mod/go.sum.**
+
+---
+
+# PHASE 4 DECISIONS (infrastructure)
+
+## 24. TickArray — benchmark reality vs the 10–50× claim
+- Dense 100%-full 100-level sweep: Skiplist was ~1.5× *faster* (303 vs 447 ns/op), NOT the 10–50× the plan predicted. This is the benchmark shape, not a bug: on a fully-contiguous dense book the skiplist's bottom lane is already a tight linked list touching exactly the same 100 nodes, while the array pays per-slot nil-check + bounds-check. TickArray's real wins are (a) **O(1)** point Get/Insert/Delete/Best (vs O(log N)), and (b) **sparse** books where it skips empty regions in cache-friendly contiguous memory instead of chasing scattered pointers. Kept both structures; OrderBook can use either via `NewOrderBookTick`.
+- `bestIdx` cursor (`-1`=empty): Insert updates only on strictly-better index; Delete rescans outward only when the *best* slot empties (non-best deletes are O(1)). `count` field short-circuits drain to empty. Off-tick / out-of-range prices are silent no-ops (Get returns false). Constructor panics on `tickSize==0` / `maxPrice<minPrice` (construction-time programmer errors).
+
+## 25. journal — mmap format + durability
+- Record `[len uint32 BE][crc32 BE][payload]`; **length written last** so a torn append leaves `length==0` (reads as absent, not garbage). `Open` recovers the write cursor by scanning to the first zero-length / truncated / bad-CRC frame; `Replay` returns **copies** (mmap memory dies on Close).
+- **Zero-length payloads rejected** — `length==0` is the truncation sentinel (ftruncate-zeroed tail), so an empty record is indistinguishable from unwritten space. This was the one real format ambiguity.
+- `msync` isn't in the Go stdlib → invoked via `SYS_MSYNC` in a `//go:build linux` file; `MS_SYNC` (blocking) for durability. Pure stdlib, no new deps.
+- **Not goroutine-safe by design** — owned by a single OrderBook actor goroutine (Actor model), so no hot-path lock. NOTE: not yet wired into the actor's write path; it's a standalone, tested component ready to hook in.
+
+## 26. dashboard — display-only float, client-side OFI
+- Works in decimal dollars (gateway already serves dollars, best-first) purely for display — engine's uint64 rule is untouched server-side. OFI computed client-side (Cont L1), cumulative per symbol (reset on symbol switch). Degrades gracefully (waiting / last-known-book + warning) instead of crashing when the server is down.
+
+---
+
+# PHASE 3.4 — RL LOOP VERIFIED END-TO-END
+- torch 2.13.0+cpu + stable-baselines3 2.9.0 installed in `rl/.venv`.
+- PPO trained **live against the running engine** over REST: 3000 timesteps, 195 fps, model saved to `rl/ppo_lob.zip` (gitignored).
+- Benchmark (`benchmarks/rl_vs_as.txt`): A-S mean_pnl=23.54 / mean|inv|=14.61 vs PPO mean_pnl=0.71 / mean|inv|=4.58 — PPO learned inventory discipline (the `gamma*inv^2` reward term) at 3k steps; PnL closes with the default 50k. Pipeline proven: Gymnasium → REST → Go matching engine.
+
+## Remaining open items (non-blocking)
+- Journal not yet wired into `BookActor` write path (standalone + tested; hook is a small actor edit).
+- gRPC `StreamMarket` OFI/Kyle now **live** (fixed this session); inventory/time_remaining still owned by the RL env by design.
+- Iceberg order type still behaves as Limit.
+- TickArray available but OrderBook still defaults to Skiplist (swap via `NewOrderBookTick`).
