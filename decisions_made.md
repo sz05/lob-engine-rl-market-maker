@@ -153,3 +153,37 @@ Server port moved to **8090** (env `PORT` overrides); 8080 is held by the dual-g
 - gRPC `StreamMarket` OFI/Kyle now **live** (fixed this session); inventory/time_remaining still owned by the RL env by design.
 - Iceberg order type still behaves as Limit.
 - TickArray available but OrderBook still defaults to Skiplist (swap via `NewOrderBookTick`).
+
+---
+
+# PHASE 3.4b — REWARD SHAPING TO CLOSE THE PnL GAP (in progress)
+
+**Goal:** PPO currently wins the risk-adjusted objective (utility) but loses raw PnL
+(≈0.8 vs A-S ≈18.6) because it barely trades. Shape the reward so PPO trades actively
+(captures spread) while staying near-flat — closing the PnL gap without losing the
+utility win.
+
+**Diagnosis (env economics):** a fill at `mid − offset` earns `offset·qty` in mark-to-
+market instantly, but any residual inventory pays `γ·inv²` EVERY step. At γ=0.1 a size-20
+fill (inv=20) costs `0.1·400 = 40/step` to hold vs the ~1.0 it earned — so the optimal
+learned policy is "quote wide, never get filled." A-S trades anyway (fixed heuristic) and
+eats the penalty. Hence PPO's tiny PnL.
+
+**Change (v2, parametrized & backward-compatible — defaults reproduce old reward):**
+```
+reward = delta_pnl
+       + fill_coef        * (buy_filled + sell_filled)   # NEW: reward providing liquidity
+       - gamma            * inventory^2                    # quadratic risk (gamma lowered)
+       - inv_penalty_coef * |inventory|                    # NEW: gentle linear risk, always on
+       - 0.01             * exec_penalty
+```
+New env params: `fill_coef`, `inv_penalty_coef` (both default 0.0). Passed through
+train.py and benchmark.py so training and evaluation share identical reward params (fair).
+Raw PnL is reward-independent, so "closing the PnL gap" is measured directly on pnl.
+
+**Iteration 1 params (calibrated to spread scale):** gamma 0.1→0.005, fill_coef=0.02,
+inv_penalty_coef=0.05, 40k timesteps. Rationale: a round-trip (buy N + sell N same step)
+nets ~2·offset·N PnL + fill bonus and ZERO inventory penalty → two-sided tight quoting
+becomes the profitable strategy; large one-sided inventory still punished by both risk terms.
+
+_Results appended below as each iteration completes._

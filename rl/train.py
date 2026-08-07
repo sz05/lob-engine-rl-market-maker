@@ -39,13 +39,15 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 MODEL_PATH = os.path.join(HERE, "ppo_lob.zip")
 
 
-def make_env(base_url: str, symbol: str, episode_steps: int, gamma: float):
+def make_env(base_url, symbol, episode_steps, gamma, fill_coef, inv_penalty_coef):
     def _factory():
         env = LOBEnv(
             base_url=base_url,
             symbol=symbol,
             episode_steps=episode_steps,
             gamma=gamma,
+            fill_coef=fill_coef,
+            inv_penalty_coef=inv_penalty_coef,
         )
         return Monitor(env)
 
@@ -58,6 +60,8 @@ def main() -> None:
     parser.add_argument("--symbol", default="AAPL")
     parser.add_argument("--episode-steps", type=int, default=200)
     parser.add_argument("--gamma", type=float, default=0.1)
+    parser.add_argument("--fill-coef", type=float, default=0.0)
+    parser.add_argument("--inv-penalty-coef", type=float, default=0.0)
     parser.add_argument("--timesteps", type=int, default=50_000)
     parser.add_argument("--n-envs", type=int, default=1)
     parser.add_argument("--out", default=MODEL_PATH)
@@ -67,7 +71,10 @@ def main() -> None:
     # book. n_envs=1 is the safe default. Increase only if you understand the
     # shared-state implications.
     env = make_vec_env(
-        make_env(args.base_url, args.symbol, args.episode_steps, args.gamma),
+        make_env(
+            args.base_url, args.symbol, args.episode_steps, args.gamma,
+            args.fill_coef, args.inv_penalty_coef,
+        ),
         n_envs=args.n_envs,
     )
 

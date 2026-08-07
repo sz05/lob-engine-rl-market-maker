@@ -84,6 +84,8 @@ class LOBEnv(gym.Env):
         symbol: str = "AAPL",
         episode_steps: int = 200,
         gamma: float = 0.1,
+        fill_coef: float = 0.0,
+        inv_penalty_coef: float = 0.0,
         max_order_size: int = 100,
         max_offset: float = 1.0,
         request_timeout: float = 5.0,
@@ -96,6 +98,9 @@ class LOBEnv(gym.Env):
         self.symbol = symbol
         self.episode_steps = int(episode_steps)
         self.gamma = float(gamma)
+        # Reward-shaping knobs (v2). Defaults 0.0 reproduce the original reward.
+        self.fill_coef = float(fill_coef)              # reward per filled share (liquidity provision)
+        self.inv_penalty_coef = float(inv_penalty_coef)  # gentle linear inventory risk term
         self.max_order_size = int(max_order_size)
         self.max_offset = float(max_offset)
         self.request_timeout = float(request_timeout)
@@ -532,9 +537,13 @@ class LOBEnv(gym.Env):
         # Normalize the unfilled-quantity penalty to keep it commensurate with
         # dollar PnL; a full unfilled two-sided quote (2*size) costs ~ one tick.
         norm_penalty = 0.01 * exec_penalty
+        inv = float(self.inventory)
+        fill_bonus = self.fill_coef * float(buy_filled + sell_filled)
         reward = (
             delta_pnl
-            - self.gamma * float(self.inventory) ** 2
+            + fill_bonus
+            - self.gamma * inv * inv
+            - self.inv_penalty_coef * abs(inv)
             - norm_penalty
         )
 
