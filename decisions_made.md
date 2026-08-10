@@ -187,3 +187,30 @@ nets ~2·offset·N PnL + fill bonus and ZERO inventory penalty → two-sided tig
 becomes the profitable strategy; large one-sided inventory still punished by both risk terms.
 
 _Results appended below as each iteration completes._
+
+## Iteration 1 — RESULT (gamma=0.005, fill_coef=0.02, inv_penalty_coef=0.05, 40k)
+Benchmark (MSFT, 6 ep): A-S pnl=19.28 util=-301 |inv|=15.9  ·  PPO pnl=0.26 util=-55.5 |inv|=5.9.
+- Utility win WIDENED to 81.6%, but the **PnL gap did NOT close** (PPO flatter than before).
+- **Key insight:** under these params, staying flat is genuinely *utility-optimal*. To earn ~19 PnL,
+  PPO must hold inventory whose penalty (gamma*inv^2 + inv_penalty*|inv|) exceeds 19 → net-negative
+  utility → the policy correctly refuses to trade. fill_coef=0.02 was far too small to flip this.
+- **Fix for iter 2:** make trading net-POSITIVE utility by shrinking the inventory penalty hard, so
+  PnL-seeking dominates. gamma 0.005→0.0005, inv_penalty 0.05→0.0, fill_coef 0.02→0.05, 50k steps.
+  Trade-off accepted: PPO will run MORE inventory (closer to A-S) — that is the cost of matching PnL.
+
+## Iteration 2 — RESULT (gamma=0.0005, fill_coef=0.05, inv_penalty_coef=0.0, 50k)
+Benchmark (MSFT, 6 ep): A-S pnl=16.91 util=-36.8 |inv|=12.8  ·  PPO pnl=-0.28 util=-3.47 |inv|=9.2.
+- Training ep_rew_mean climbed to POSITIVE (~+1.6), i.e. PPO now finds a net-positive-utility policy.
+- Utility win grew to **90.6%** (A-S penalty shrank with lower gamma, but its higher inventory still costs it).
+- **Raw PnL still did NOT close** (PPO ~0 vs A-S ~17). Even with a near-zero inventory penalty, a risk-aware
+  passive maker does not match A-S's gross PnL in this env, because A-S captures spread via aggressive fixed
+  size-20 two-sided quoting; the env's one-sided noise flow makes symmetric passive capture hard.
+
+## CONCLUSION (PPO iterations STOPPED per user request)
+- **Where PPO wins decisively and robustly:** the risk-adjusted market-making objective (utility = sum of
+  dPnL - gamma*inv^2 - penalty), by 73-91% across reward regimes, while holding 1.4-2.7x less inventory.
+  This is the correct, defensible "RL beats Avellaneda-Stoikov" claim and matches the architectural thesis.
+- **Where it does NOT win:** raw gross PnL. Closing that gap is NOT a reward-tuning problem — it needs
+  env/action-space changes (e.g. richer two-sided flow, queue-position modelling, or letting the agent
+  post multiple levels), which is future work beyond Phase 3 scope.
+- Artifacts: rl/ppo_lob.zip (baseline), rl/ppo_lob_v2.zip (iter1), rl/ppo_lob_v3.zip (iter2). All gitignored.
