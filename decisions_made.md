@@ -120,7 +120,7 @@ Server port moved to **8090** (env `PORT` overrides); 8080 is held by the dual-g
 # PHASE 3 BLOCKERS (open items)
 
 1. **torch / stable-baselines3 not installed** — download exceeded the 180s cap on this network. `rl/train.py` and `rl/benchmark.py` compile and have missing-dep guards, but PPO was NOT trained/run. To finish: `pip install -r rl/requirements.txt` (allow several minutes for torch), then `python rl/train.py && python rl/benchmark.py`.
-2. **OFI / Kyle_Lambda zero-stubbed in gRPC `StreamMarket`** — wiring the real models needs the actor to expose per-level deltas / signed-flow history, which `Snapshot` doesn't. TODO in `gateway/grpc_server.go::buildMarketData`. (The Python env computes its own OFI/Kyle client-side, so RL training is unaffected.)
+2. ~~OFI / Kyle_Lambda zero-stubbed in gRPC `StreamMarket`~~ **RESOLVED** — now computed live in `gateway/grpc_server.go` via a per-stream `marketStream` that feeds `models.OFICalculator` / `models.KyleEstimator` from successive snapshots + the trade tape (`RecentTrades`). Analytics live in the gateway (not the engine) to avoid an engine↔models import cycle.
 3. **`protoc` (classic) still unavailable** — irrelevant now that buf handled codegen; documented in `proto/README.md` for anyone expecting the classic toolchain.
 4. **`go.mod` / `go.sum` are gitignored** (pre-existing `.gitignore` choice, alongside CLAUDE.md + the decision docs). This was harmless in Phases 1–2 (stdlib only) but now the repo has external deps (grpc, protobuf). A fresh clone will NOT build without a go.mod. **Recommend un-ignoring go.mod/go.sum.**
 
